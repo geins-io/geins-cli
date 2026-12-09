@@ -52,7 +52,7 @@ scripts/
 
 | Plane | Base URL | Auth | Used by | Client |
 |---|---|---|---|---|
-| v2 gateway / orchestrator | `https://mgmtapi.geins.services/v2` | Bearer JWT + `x-account-key` | `workflow`, `account` | `api/client.ts` (`request()`) |
+| v2 gateway / orchestrator | `https://mgmtapi.geins.services/v2` | Bearer JWT + `x-account-key` (`template` sends none) | `workflow`, `account`, `template` | `api/client.ts` (`request()`) |
 | Live Management API (REST) | `https://mgmtapi.geins.io` | Basic auth + `X-ApiKey` | `product`, `order`, `campaign` | `api/live-client.ts` (`mgmtRequest()`) |
 | Merchant API (GraphQL) | (storefront) | `X-ApiKey` | `merchant` | `api/live-client.ts` (`merchantQuery()`) |
 
@@ -111,7 +111,7 @@ Override the manifest URL for staging with `GEINS_UPDATE_URL`.
 
 ## Command surface
 
-Groups: `whoami · account · product · order · campaign · merchant · workflow · apikey · output`.
+Groups: `whoami · account · template · product · order · campaign · merchant · workflow · apikey · output`.
 `product` is the largest: get/list/create/update/delete, items, variants, images, text,
 parameters, brands, categories, relations. Run `geins <group> help` for the authoritative list.
 
@@ -171,5 +171,11 @@ Expressions: `{{input.x}}` · `{{output.nodeId.x}}` · `{{vars.name}}`.
 - All API functions go in `src/commands/`; auth is handled by the client (`request()` / `mgmtRequest()`).
 - Direct CLI: `geins <command> <subcommand> [args] [--flags]`; TUI: `/command subcommand [args]`.
 - `--json` for machine-readable output in direct CLI mode.
+- Every `geins` a copilot model can start runs with `GEINS_MODEL_DRIVEN=1` (`src/runtime.ts`), and
+  `executeGeinsCommand` runs model-emitted commands with no confirmation. So a SuperAdmin write checks
+  `isModelDriven()` and refuses, as `template put`, `rollback` and `upgrade --apply` do. A new SuperAdmin
+  write route needs that check twice: in its own command and in `case 'api'` of `src/cli.ts`, as
+  `isTemplateApiWrite()` does. The marker guards against accidental model writes and is not a security
+  boundary: an agent with a shell can unset it.
 - Keep TUI output compact (no IDs by default); detailed output is for the direct CLI.
 - The TUI `/product` is read-only (get/list/items/variants) — mutating product ops live in the direct CLI.

@@ -19,3 +19,10 @@ export function isCompiled(): boolean {
 export function selfInvocation(): string[] {
   return isCompiled() ? [process.execPath] : [process.execPath, Bun.main];
 }
+
+// Set on every process a copilot model can make run `geins`. SuperAdmin writes refuse to run under it.
+export const MODEL_DRIVEN_ENV = 'GEINS_MODEL_DRIVEN';
+
+export function isModelDriven(): boolean {
+  return process.env[MODEL_DRIVEN_ENV] === '1';
+}

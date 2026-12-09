@@ -4,7 +4,7 @@ import { existsSync, statSync } from 'node:fs';
 import { getActiveSignal } from '../api/abort.ts';
 import { buildCommandCatalog, PITFALLS } from './help-text.ts';
 import { routeClaudeModel, routeAgyModel, routeCodexModel, AGY_MODELS, SMART_CANDIDATES, type SmartCandidates } from './model-router.ts';
-import { selfInvocation } from '../runtime.ts';
+import { selfInvocation, MODEL_DRIVEN_ENV } from '../runtime.ts';
 import { $ } from 'bun';
 import {
   appendMessage,
@@ -682,7 +682,7 @@ async function copilotProcOptions(): Promise<{ cwd: string; env: Record<string, 
   const accountDir = await ensureOutputDir();
   return {
     cwd: accountDir ?? process.cwd(),
-    env: baseDir ? { ...process.env, GEINS_OUTPUT_DIR: baseDir } : { ...process.env },
+    env: { ...process.env, ...(baseDir ? { GEINS_OUTPUT_DIR: baseDir } : {}), [MODEL_DRIVEN_ENV]: '1' },
   };
 }
 
@@ -1154,7 +1154,10 @@ export function tokenizeArgs(input: string): string[] {
   return tokens;
 }
 
-export async function executeGeinsCommand(command: string): Promise<{ output: string; exitCode: number }> {
+/** `model` for a command a copilot model wrote, `user` for one a person typed. */
+export type CommandOrigin = 'model' | 'user';
+
+export async function executeGeinsCommand(command: string, origin: CommandOrigin): Promise<{ output: string; exitCode: number }> {
   const args = tokenizeArgs(command.replace(/^geins\s+/, ''));
   // Re-invoke THIS executable rather than a `geins` on PATH — a compiled binary
   // or the Tauri sidecar may not be installed on PATH. In a compiled build
@@ -1164,6 +1167,7 @@ export async function executeGeinsCommand(command: string): Promise<{ output: st
     stdout: 'pipe',
     stderr: 'pipe',
     cwd: process.cwd(),
+    env: origin === 'model' ? { ...process.env, [MODEL_DRIVEN_ENV]: '1' } : process.env,
   });
   killOnAbort(proc);
   const stdout = await new Response(proc.stdout).text();

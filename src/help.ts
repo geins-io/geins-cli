@@ -213,6 +213,13 @@ export function cliHelpSpec(version: string): CliHelpSpec {
           { name: 'token parse', usage: 'merchant token parse <token>', description: 'Decode a checkout token payload (debug).' },
         ],
       },
+      { name: 'template', description: 'Sales-portal template documents and account upgrades via the v2 Account API. SuperAdmin only. Each account environment (dev, qa, demo, prod) has its own versions; every upload and rollback adds a permanent version that becomes the current one. Documents: store, schema, cms-json-template. --template defaults to sales-portal. put, rollback and upgrade --apply refuse to run from the copilot.', api: 'v2 Account API', subcommands: [
+        { name: 'get', usage: 'template get <document> --env <env> [--version <n>] [--save <file>] [--json]', description: 'Print the content of the current version, or of version <n>. --save writes only the content to <file>.', examples: ['geins template get store --env dev --save store.json'] },
+        { name: 'versions', usage: 'template versions <document> --env <env> [--json]', description: 'List every stored version, newest (current) first.' },
+        { name: 'put', usage: 'template put <document> --env <env> --file <file> [--json]', description: 'Upload <file> as the next version. Checked locally first: a JSON object, no duplicate keys, and no Cosmos item properties for store and schema.', examples: ['geins template put store --env dev --file store.json'] },
+        { name: 'rollback', usage: 'template rollback <document> --env <env> --version <n> [--json]', description: 'Store the content of version <n> as the next version.' },
+        { name: 'upgrade', usage: 'template upgrade --env <env> [--hosting <type>] [--accounts a,b] [--merge-store] [--apply] [--json]', description: 'Bring accounts to the current schema and cms-json-template, and with --merge-store add missing store keys. A dry run unless --apply.', examples: ['geins template upgrade --env dev --accounts acme', 'geins template upgrade --env dev --accounts acme --apply'] },
+      ] },
       { name: 'api', description: 'Raw request against the v2 API.', usage: "api <METHOD> <path> [--body '<json>']", examples: ['geins api GET /products'] },
     ],
   };

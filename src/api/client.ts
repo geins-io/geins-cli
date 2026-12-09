@@ -11,6 +11,11 @@ export interface RequestOptions {
   body?: unknown;
   query?: Record<string, string>;
   signal?: AbortSignal;
+  /** Sent as is instead of `JSON.stringify(body)`; `body` is then only logged. */
+  rawBody?: string;
+  /** For routes that are not scoped to one account. */
+  omitAccountKey?: boolean;
+  timeoutMs?: number;
 }
 
 let cachedSession: StoredSession | null = null;
@@ -72,15 +77,19 @@ export async function request<T = unknown>(path: string, options?: RequestOption
     'Content-Type': 'application/json',
   };
   const accountKey = accountKeyOverride ?? session.accountKey;
-  if (accountKey) {
+  if (accountKey && !options?.omitAccountKey) {
     headers['x-account-key'] = accountKey;
   }
 
-  const signal = options?.signal ?? getActiveSignal();
+  const callerSignal = options?.signal ?? getActiveSignal();
+  const signal = options?.timeoutMs
+    ? (callerSignal ? AbortSignal.any([callerSignal, AbortSignal.timeout(options.timeoutMs)]) : AbortSignal.timeout(options.timeoutMs))
+    : callerSignal;
+  const requestBody = options?.rawBody ?? (options?.body ? JSON.stringify(options.body) : undefined);
   const res = await fetchLogged(url.toString(), {
     method,
     headers,
-    body: options?.body ? JSON.stringify(options.body) : undefined,
+    body: requestBody,
     signal,
   }, { method, path, query: options?.query, body: options?.body });
 
@@ -98,7 +107,7 @@ export async function request<T = unknown>(path: string, options?: RequestOption
     const retry = await fetchLogged(url.toString(), {
       method,
       headers,
-      body: options?.body ? JSON.stringify(options.body) : undefined,
+      body: requestBody,
       signal,
     }, { method, path, query: options?.query, body: options?.body });
 

@@ -7,7 +7,7 @@ import { request, setAccountKeyOverride } from './api/client.ts';
 import { loadSession } from './auth/session.ts';
 import { formatError, exitWithError, notLoggedIn } from './api/errors.ts';
 import { getApiUrl } from './config/env.ts';
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { getProduct, createProduct, updateProduct, deleteProduct, type ProductWrite, queryProducts, queryAllProducts, parseProductListArgs, productName, getProductItems, productItemName, createProductItem, setProductStock, queryProductStock, listPriceLists, getProductPrices, setProductPrices, type PriceWrite, type ProductItemWrite, type ProductItemIdType, type ProductItemStockWrite, getVariantGroup, variantSummary, buildVariantGroupFromProducts, parseVariantCreateFlags, parseVariantGroupBody, listVariantLabels, addVariantLabel, renameVariantLabel, removeVariantLabel, setProductVariants, deleteVariantGroup, getProductImages, addProductImage, addExistingProductImage, deleteProductImage, setProductImagePrimary, reorderProductImage, imageNameFromUrl, listRelationTypes, getRelationType, createRelationType, updateRelationType, deleteRelationType, queryBrands, getBrand, createBrand, updateBrand, deleteBrand, brandName, type BrandWrite, setProductText, parseProductTextField, PRODUCT_TEXT_FIELD_TOKENS, type ProductTextField, queryCategories, getCategory, createCategory, updateCategory, assignProductCategory, setMainCategory, unassignProductCategory, categoryName, type CategoryWrite, getProductRelations, linkRelatedProducts, unlinkRelatedProducts, getProductParameters, getProductParameterValue, setProductParameterValue, removeProductParameterValue, getProductParameterDef, createProductParameter, updateProductParameter, getProductParameterGroup, createProductParameterGroup, updateProductParameterGroup, getPredefinedValue, createPredefinedValue, updatePredefinedValueNames, parameterValueSummary, updateProductParameterValues, replaceProductParameterValues, removeProductParameterAssignments, type ProductParameterValueWrite, type ProductParameterAssignment, type LocalizableContent, type ProductIdType } from './commands/products.ts';
 import { validateManagementApi, validateMerchantApi, setProfileOverride } from './api/live-client.ts';
 import { cliHelpSpec } from './help.ts';
@@ -56,6 +56,26 @@ import {
 } from './commands/campaigns.ts';
 import { listMarkets, listLanguages, listChannels, listLocales, marketName, listUserAccounts } from './commands/account.ts';
 import {
+  parseTemplateArgs,
+  TemplateUsageError,
+  checkDocumentContent,
+  getTemplateDocument,
+  listTemplateDocumentVersions,
+  putTemplateDocument,
+  rollbackTemplateDocument,
+  upgradeTemplate,
+  buildUpgradeBody,
+  formatVersionLine,
+  formatUpgradeReport,
+  describeTemplateError,
+  dryRunCommand,
+  stripBom,
+  modelDrivenWriteRefusal,
+  isTemplateApiWrite,
+  globalAccountFlagError,
+  type TemplateArgs,
+} from './commands/template.ts';
+import {
   resolveMerchantContext,
   searchProducts,
   getProduct as getMerchantProduct,
@@ -83,8 +103,9 @@ import { listSessions, loadSessionEntries, formatTranscriptLines, transcriptJson
 import { chat, getCopilotConfig, clearConversationHistory, getMemoryEnabled, setMemoryEnabled } from './commands/copilot.ts';
 import { outputJson } from './output/format.ts';
 import { setBaseTitle } from './output/title.ts';
-import { PRODUCT_HELP, VARIANTS_HELP, ORDER_HELP, CAMPAIGN_HELP, ACCOUNT_HELP, MERCHANT_HELP, MEMORY_HELP, APIKEY_HELP } from './commands/help-text.ts';
+import { PRODUCT_HELP, VARIANTS_HELP, ORDER_HELP, CAMPAIGN_HELP, ACCOUNT_HELP, MERCHANT_HELP, MEMORY_HELP, APIKEY_HELP, TEMPLATE_HELP } from './commands/help-text.ts';
 import { VERSION } from './version.ts';
+import { isModelDriven } from './runtime.ts';
 
 /** Resolve a JSON body from --file <path>, --body '<json>', or piped stdin. */
 async function resolveBody(args: string[]): Promise<unknown> {
@@ -182,15 +203,18 @@ async function runDirect(rawArgs: string[]): Promise<void> {
   let accountOverride = process.env['GEINS_ACCOUNT'];
   let accountNameOverride = process.env['GEINS_ACCOUNT_NAME'];
   let outOverride: string | undefined;
+  const strippedAccountFlags: string[] = [];
   const args: string[] = [];
   for (let i = 0; i < rawArgs.length; i++) {
     if (rawArgs[i] === '--account-name' && rawArgs[i + 1]) {
       accountNameOverride = rawArgs[i + 1];
+      strippedAccountFlags.push(rawArgs[i]!);
       i++;
       continue;
     }
     if ((rawArgs[i] === '--account' || rawArgs[i] === '--profile' || rawArgs[i] === '--apikey') && rawArgs[i + 1]) {
       accountOverride = rawArgs[i + 1];
+      strippedAccountFlags.push(rawArgs[i]!);
       i++;
       continue;
     }
@@ -200,6 +224,11 @@ async function runDirect(rawArgs: string[]): Promise<void> {
       continue;
     }
     args.push(rawArgs[i]!);
+  }
+  // A typo of --accounts would otherwise vanish here and widen a template upgrade to every account.
+  if (args[0] === 'template' && strippedAccountFlags.length > 0) {
+    for (const flag of new Set(strippedAccountFlags)) console.error(globalAccountFlagError(flag));
+    process.exit(1);
   }
   if (accountOverride) setProfileOverride(accountOverride);
   if (outOverride) setOutputDir(outOverride);
@@ -243,6 +272,7 @@ async function runDirect(rawArgs: string[]): Promise<void> {
     console.log('  whoami    Show current user and account');
     console.log('  account   Show account settings — markets, languages, locales — uses the v2 Account API');
     console.log('  apikey    Manage live API accounts (set, list, use, remove, clear)');
+    console.log('  template  Sales-portal template documents and account upgrades (get, versions, put, rollback, upgrade), SuperAdmin only');
     console.log('  workflow   Workflow commands (list, get, create, update, run, manifest, logs, enable, disable, vars)');
     console.log('  product    Product commands (get, list, items, variants, images, relations, parameters) — uses Management API');
     console.log('  order      Order commands (list, get, count, statuses, create, status, update, comment) — uses Management API');
@@ -282,6 +312,7 @@ async function runDirect(rawArgs: string[]): Promise<void> {
     else if (commandName === 'merchant') console.log(MERCHANT_HELP);
     else if (commandName === 'memory') console.log(MEMORY_HELP);
     else if (commandName === 'apikey') console.log(APIKEY_HELP);
+    else if (commandName === 'template') console.log(TEMPLATE_HELP);
     else console.log(`${commandName} — CLI command`);
     return;
   }
@@ -2228,6 +2259,10 @@ async function runDirect(rawArgs: string[]): Promise<void> {
         if (bodyIdx !== -1 && commandArgs[bodyIdx + 1]) {
           body = JSON.parse(commandArgs[bodyIdx + 1]!);
         }
+        if (isModelDriven() && isTemplateApiWrite(method, path)) {
+          console.error(`The copilot cannot send ${method} to the template routes. A person must run it in a terminal. GET is allowed.`);
+          process.exit(1);
+        }
         const apiPath = path.startsWith('/') ? path : `/${path}`;
         const data = await request(apiPath, { method, body });
         console.log(JSON.stringify(data, null, 2));
@@ -2319,6 +2354,83 @@ async function runDirect(rawArgs: string[]): Promise<void> {
         if (jsonMode) { outputJson({ markets, languages, locales }); break; }
         console.log(`Markets: ${markets.length} · Languages: ${languages.length} · Locales: ${locales.length}`);
         console.log('Run: geins account [list | markets | languages | locales] [--json]');
+        break;
+      }
+      case 'template': {
+        const first = commandArgs[0]?.toLowerCase();
+        if (!first || first === 'help') { console.log(TEMPLATE_HELP); break; }
+        let t: TemplateArgs;
+        try {
+          t = parseTemplateArgs(commandArgs);
+        } catch (err) {
+          if (!(err instanceof TemplateUsageError)) throw err;
+          console.error(err.message);
+          console.error("Run 'geins template help' for usage.");
+          process.exit(1);
+        }
+        const refusal = isModelDriven() ? modelDrivenWriteRefusal(t) : null;
+        if (refusal) {
+          console.error(refusal);
+          process.exit(1);
+        }
+
+        try {
+          switch (t.sub) {
+            case 'get': {
+              const doc = await getTemplateDocument(t.template, t.document!, t.environment, t.version);
+              if (t.save) {
+                writeFileSync(t.save, `${JSON.stringify(doc.content, null, 2)}\n`, 'utf-8');
+                const { content: _content, ...version } = doc;
+                if (t.json) { outputJson({ ...version, savedTo: t.save }); break; }
+                console.log(`Saved ${doc.document} v${doc.version} (${doc.environment}) to ${t.save}`);
+                break;
+              }
+              if (t.json) { outputJson(doc); break; }
+              console.error(`${doc.template} ${doc.document} (${doc.environment}) ${formatVersionLine(doc)}`);
+              console.log(JSON.stringify(doc.content, null, 2));
+              break;
+            }
+            case 'versions': {
+              const versions = await listTemplateDocumentVersions(t.template, t.document!, t.environment);
+              if (t.json) { outputJson(versions); break; }
+              if (versions.length === 0) { console.log(`No version of ${t.document} has been uploaded in ${t.environment}.`); break; }
+              for (const v of versions) console.log(formatVersionLine(v));
+              console.log(`\n${versions.length} version${versions.length === 1 ? '' : 's'} of ${t.template} ${t.document} in ${t.environment}. The first is current.`);
+              break;
+            }
+            case 'put': {
+              const raw = stripBom(readFileSync(t.file!, 'utf-8'));
+              const problems = checkDocumentContent(t.document!, raw);
+              if (problems.length > 0) {
+                console.error(`${t.file} was not uploaded:`);
+                for (const p of problems) console.error(`  ${p}`);
+                process.exit(1);
+              }
+              const stored = await putTemplateDocument(t.template, t.document!, t.environment, raw);
+              if (t.json) { outputJson(stored); break; }
+              console.log(`✓ Stored ${stored.document} v${stored.version} in ${stored.environment}. Existing accounts change only when upgraded.`);
+              break;
+            }
+            case 'rollback': {
+              const stored = await rollbackTemplateDocument(t.template, t.document!, t.environment, t.version!);
+              if (t.json) { outputJson(stored); break; }
+              console.log(`✓ Stored the content of v${stored.rolledBackFrom ?? t.version} as ${stored.document} v${stored.version} in ${stored.environment}. Existing accounts change only when upgraded.`);
+              break;
+            }
+            case 'upgrade': {
+              const report = await upgradeTemplate(t.template, t.environment, buildUpgradeBody(t));
+              if (t.json) outputJson(report);
+              else for (const line of formatUpgradeReport(report)) console.log(line);
+              if (report.accounts.some((a) => a.status === 'failed')) process.exitCode = 1;
+              break;
+            }
+          }
+        } catch (err) {
+          const message = describeTemplateError(err, t.sub === 'upgrade' ? { dryRunCommand: dryRunCommand(t) } : undefined);
+          if (message === null) throw err;
+          console.error(message);
+          process.exit(1);
+        }
         break;
       }
       default:

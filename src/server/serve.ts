@@ -261,7 +261,7 @@ export async function serveCommand(args: string[]): Promise<void> {
       if (path === '/command' && req.method === 'POST') {
         const { command } = (await req.json()) as { command?: string };
         if (!command) return jsonResponse({ error: 'command required' }, 400);
-        const result = await executeGeinsCommand(command);
+        const result = await executeGeinsCommand(command, 'user');
         return jsonResponse(result);
       }
 
