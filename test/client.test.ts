@@ -1,4 +1,4 @@
-import { afterEach, beforeAll, beforeEach, describe, expect, mock, test } from 'bun:test';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, mock, test } from 'bun:test';
 import type { StoredSession } from '../src/config/store.ts';
 
 const fakeSession = (): StoredSession => ({
@@ -17,7 +17,11 @@ mock.module('../src/auth/session.ts', () => ({ ...realSession, loadSession: asyn
 
 let request: typeof import('../src/api/client.ts').request;
 
+// The session mock outlives this file in bun's shared process, so a fetch the stub misses goes nowhere.
+const originalApiUrl = process.env['GEINS_API_URL'];
+
 beforeAll(async () => {
+  process.env['GEINS_API_URL'] = 'http://127.0.0.1:9/v2';
   const client = await import('../src/api/client.ts');
   request = client.request;
   client.resetSessionCache();
@@ -41,6 +45,11 @@ beforeEach(() => {
 
 afterEach(() => {
   globalThis.fetch = realFetch;
+});
+
+afterAll(() => {
+  if (originalApiUrl === undefined) delete process.env['GEINS_API_URL'];
+  else process.env['GEINS_API_URL'] = originalApiUrl;
 });
 
 describe('request()', () => {

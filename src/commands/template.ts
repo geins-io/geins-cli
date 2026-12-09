@@ -224,6 +224,20 @@ export function modelDrivenWriteRefusal(args: TemplateArgs): string | null {
   return `The copilot cannot run geins ${command}. A person must run it in a terminal. Reads and dry runs are allowed.`;
 }
 
+/** True for a `geins api` call that would write through the template routes. Mirrors how request() builds the URL. */
+export function isTemplateApiWrite(method: string, path: string): boolean {
+  if (method.toUpperCase() === 'GET') return false;
+  const relative = path.startsWith('/') ? path : `/${path}`;
+  const encoded = new URL(`http://gateway/v2${relative}`).pathname;
+  let pathname = encoded;
+  try {
+    pathname = decodeURIComponent(encoded);
+  } catch {
+    pathname = encoded;
+  }
+  return /^\/v2\/(v2\/)?account\/provisioning-templates(\/|$)/i.test(pathname.replace(/\/{2,}/g, '/'));
+}
+
 /** For a global account flag given to `template`, whose routes ignore all of them. */
 export function globalAccountFlagError(flag: string): string {
   switch (flag) {

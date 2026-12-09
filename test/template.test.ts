@@ -1,6 +1,6 @@
-import { describe, expect, test } from 'bun:test';
+import { afterAll, describe, expect, test } from 'bun:test';
 import { resolve, join } from 'node:path';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { ApiError } from '../src/api/errors.ts';
 import {
@@ -14,6 +14,7 @@ import {
   dryRunCommand,
   formatUpgradeReport,
   modelDrivenWriteRefusal,
+  isTemplateApiWrite,
   globalAccountFlagError,
   type TemplateUpgradeReport,
 } from '../src/commands/template.ts';
@@ -261,6 +262,31 @@ describe('modelDrivenWriteRefusal', () => {
   });
 });
 
+describe('isTemplateApiWrite', () => {
+  test('matches a write to the template routes however the path is spelled', () => {
+    for (const path of [
+      '/account/provisioning-templates/sales-portal/upgrade?environment=prod',
+      'account/provisioning-templates/sales-portal/documents/store',
+      '/v2/account/provisioning-templates/sales-portal/upgrade',
+      '/ACCOUNT/Provisioning-Templates/sales-portal/upgrade',
+      '//account//provisioning-templates/sales-portal/upgrade',
+      '/channel/../account/provisioning-templates/sales-portal/upgrade',
+      '/account/provisioning-%74emplates/sales-portal/upgrade',
+      '/account/provisioning-templates',
+    ]) {
+      expect(isTemplateApiWrite('POST', path)).toBe(true);
+    }
+    expect(isTemplateApiWrite('put', '/account/provisioning-templates/sales-portal/documents/store')).toBe(true);
+  });
+
+  test('leaves reads and other routes alone', () => {
+    expect(isTemplateApiWrite('GET', '/account/provisioning-templates/sales-portal/documents/store?environment=prod')).toBe(false);
+    expect(isTemplateApiWrite('POST', '/account/provisioning-template/list')).toBe(false);
+    expect(isTemplateApiWrite('POST', '/account/provisioning-templatesx')).toBe(false);
+    expect(isTemplateApiWrite('POST', '/workflow/abc/run')).toBe(false);
+  });
+});
+
 describe('globalAccountFlagError', () => {
   test('words the refusal for each global account flag', () => {
     expect(globalAccountFlagError('--account')).toBe('template takes no --account. Did you mean --accounts?');
@@ -338,13 +364,16 @@ describe('geins template (direct CLI)', () => {
   // No session and an unreachable gateway, so a regression fails here instead of reaching an environment.
   const home = mkdtempSync(join(tmpdir(), 'geins-template-test-'));
   const isolated = { NO_COLOR: '1', HOME: home, USERPROFILE: home, GEINS_API_URL: 'http://127.0.0.1:9/v2' };
+  afterAll(() => rmSync(home, { recursive: true, force: true }));
 
   async function run(...args: string[]) {
     return runWith({}, ...args);
   }
 
   async function runWith(env: Record<string, string>, ...args: string[]) {
-    const proc = Bun.spawn(['bun', 'run', BIN, ...args], { stdout: 'pipe', stderr: 'pipe', env: { ...process.env, ...isolated, ...env } });
+    const base: Record<string, string | undefined> = { ...process.env };
+    for (const name of ['GEINS_ACCOUNT', 'GEINS_ACCOUNT_NAME', 'GEINS_MODEL_DRIVEN']) delete base[name];
+    const proc = Bun.spawn(['bun', 'run', BIN, ...args], { stdout: 'pipe', stderr: 'pipe', env: { ...base, ...isolated, ...env } });
     const [stdout, stderr] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
     return { stdout, stderr, exitCode: await proc.exited };
   }
@@ -391,5 +420,16 @@ describe('geins template (direct CLI)', () => {
     const { stderr, exitCode } = await runWith({ GEINS_MODEL_DRIVEN: '1' }, 'template', 'upgrade', '--env', 'dev');
     expect(stderr).toContain('Not logged in');
     expect(exitCode).toBe(2);
+  });
+
+  test('a copilot-driven api write to the template routes is refused before any request', async () => {
+    const marker = { GEINS_MODEL_DRIVEN: '1' };
+    const write = await runWith(marker, 'api', 'POST', '/account/provisioning-templates/sales-portal/upgrade?environment=prod', '--body', '{"dryRun":false}');
+    expect(write.stderr).toContain('The copilot cannot send POST to the template routes');
+    expect(write.exitCode).toBe(1);
+
+    const read = await runWith(marker, 'api', 'GET', '/account/provisioning-templates/sales-portal/documents/store?environment=dev');
+    expect(read.stderr).toContain('Not logged in');
+    expect(read.exitCode).toBe(2);
   });
 });

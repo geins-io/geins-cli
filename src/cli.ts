@@ -71,6 +71,7 @@ import {
   dryRunCommand,
   stripBom,
   modelDrivenWriteRefusal,
+  isTemplateApiWrite,
   globalAccountFlagError,
   type TemplateArgs,
 } from './commands/template.ts';
@@ -2257,6 +2258,10 @@ async function runDirect(rawArgs: string[]): Promise<void> {
         const bodyIdx = commandArgs.indexOf('--body');
         if (bodyIdx !== -1 && commandArgs[bodyIdx + 1]) {
           body = JSON.parse(commandArgs[bodyIdx + 1]!);
+        }
+        if (isModelDriven() && isTemplateApiWrite(method, path)) {
+          console.error(`The copilot cannot send ${method} to the template routes. A person must run it in a terminal. GET is allowed.`);
+          process.exit(1);
         }
         const apiPath = path.startsWith('/') ? path : `/${path}`;
         const data = await request(apiPath, { method, body });
