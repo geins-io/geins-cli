@@ -217,6 +217,25 @@ export function parseTemplateArgs(args: string[]): TemplateArgs {
   };
 }
 
+export function modelDrivenWriteRefusal(args: TemplateArgs): string | null {
+  const write = args.sub === 'put' || args.sub === 'rollback' || (args.sub === 'upgrade' && args.apply);
+  if (!write) return null;
+  const command = args.sub === 'upgrade' ? 'template upgrade --apply' : `template ${args.sub}`;
+  return `The copilot cannot run geins ${command}. A person must run it in a terminal. Reads and dry runs are allowed.`;
+}
+
+/** For a global account flag given to `template`, whose routes ignore all of them. */
+export function globalAccountFlagError(flag: string): string {
+  switch (flag) {
+    case '--account':
+      return 'template takes no --account. Did you mean --accounts?';
+    case '--account-name':
+      return 'template takes no --account-name: the template routes are not scoped to one account. To narrow an upgrade, use --accounts.';
+    default:
+      return `template takes no ${flag}: the template routes use your login session, not an api-key profile.`;
+  }
+}
+
 /** Always sends dryRun, so the request states what it does rather than leaning on the server default. */
 export function buildUpgradeBody(opts: { apply: boolean; hostingType?: string; accounts?: string[]; mergeStore: boolean }): TemplateUpgradeBody {
   const body: TemplateUpgradeBody = { dryRun: !opts.apply };

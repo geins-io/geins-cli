@@ -70,6 +70,8 @@ import {
   describeTemplateError,
   dryRunCommand,
   stripBom,
+  modelDrivenWriteRefusal,
+  globalAccountFlagError,
   type TemplateArgs,
 } from './commands/template.ts';
 import {
@@ -102,6 +104,7 @@ import { outputJson } from './output/format.ts';
 import { setBaseTitle } from './output/title.ts';
 import { PRODUCT_HELP, VARIANTS_HELP, ORDER_HELP, CAMPAIGN_HELP, ACCOUNT_HELP, MERCHANT_HELP, MEMORY_HELP, APIKEY_HELP, TEMPLATE_HELP } from './commands/help-text.ts';
 import { VERSION } from './version.ts';
+import { isModelDriven } from './runtime.ts';
 
 /** Resolve a JSON body from --file <path>, --body '<json>', or piped stdin. */
 async function resolveBody(args: string[]): Promise<unknown> {
@@ -199,15 +202,18 @@ async function runDirect(rawArgs: string[]): Promise<void> {
   let accountOverride = process.env['GEINS_ACCOUNT'];
   let accountNameOverride = process.env['GEINS_ACCOUNT_NAME'];
   let outOverride: string | undefined;
+  const strippedAccountFlags: string[] = [];
   const args: string[] = [];
   for (let i = 0; i < rawArgs.length; i++) {
     if (rawArgs[i] === '--account-name' && rawArgs[i + 1]) {
       accountNameOverride = rawArgs[i + 1];
+      strippedAccountFlags.push(rawArgs[i]!);
       i++;
       continue;
     }
     if ((rawArgs[i] === '--account' || rawArgs[i] === '--profile' || rawArgs[i] === '--apikey') && rawArgs[i + 1]) {
       accountOverride = rawArgs[i + 1];
+      strippedAccountFlags.push(rawArgs[i]!);
       i++;
       continue;
     }
@@ -217,6 +223,11 @@ async function runDirect(rawArgs: string[]): Promise<void> {
       continue;
     }
     args.push(rawArgs[i]!);
+  }
+  // A typo of --accounts would otherwise vanish here and widen a template upgrade to every account.
+  if (args[0] === 'template' && strippedAccountFlags.length > 0) {
+    for (const flag of new Set(strippedAccountFlags)) console.error(globalAccountFlagError(flag));
+    process.exit(1);
   }
   if (accountOverride) setProfileOverride(accountOverride);
   if (outOverride) setOutputDir(outOverride);
@@ -260,7 +271,7 @@ async function runDirect(rawArgs: string[]): Promise<void> {
     console.log('  whoami    Show current user and account');
     console.log('  account   Show account settings — markets, languages, locales — uses the v2 Account API');
     console.log('  apikey    Manage live API accounts (set, list, use, remove, clear)');
-    console.log('  template  Sales-portal template documents and account upgrades (get, versions, put, rollback, upgrade) — SuperAdmin');
+    console.log('  template  Sales-portal template documents and account upgrades (get, versions, put, rollback, upgrade), SuperAdmin only');
     console.log('  workflow   Workflow commands (list, get, create, update, run, manifest, logs, enable, disable, vars)');
     console.log('  product    Product commands (get, list, items, variants, images, relations, parameters) — uses Management API');
     console.log('  order      Order commands (list, get, count, statuses, create, status, update, comment) — uses Management API');
@@ -2350,6 +2361,11 @@ async function runDirect(rawArgs: string[]): Promise<void> {
           if (!(err instanceof TemplateUsageError)) throw err;
           console.error(err.message);
           console.error("Run 'geins template help' for usage.");
+          process.exit(1);
+        }
+        const refusal = isModelDriven() ? modelDrivenWriteRefusal(t) : null;
+        if (refusal) {
+          console.error(refusal);
           process.exit(1);
         }
 

@@ -171,5 +171,8 @@ Expressions: `{{input.x}}` · `{{output.nodeId.x}}` · `{{vars.name}}`.
 - All API functions go in `src/commands/`; auth is handled by the client (`request()` / `mgmtRequest()`).
 - Direct CLI: `geins <command> <subcommand> [args] [--flags]`; TUI: `/command subcommand [args]`.
 - `--json` for machine-readable output in direct CLI mode.
+- Every `geins` a copilot model can start runs with `GEINS_MODEL_DRIVEN=1` (`src/runtime.ts`), and
+  `executeGeinsCommand` runs model-emitted commands with no confirmation. So a SuperAdmin write checks
+  `isModelDriven()` and refuses, as `template put`, `rollback` and `upgrade --apply` do.
 - Keep TUI output compact (no IDs by default); detailed output is for the direct CLI.
 - The TUI `/product` is read-only (get/list/items/variants) — mutating product ops live in the direct CLI.

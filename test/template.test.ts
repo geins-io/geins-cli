@@ -1,5 +1,7 @@
 import { describe, expect, test } from 'bun:test';
-import { resolve } from 'node:path';
+import { resolve, join } from 'node:path';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { ApiError } from '../src/api/errors.ts';
 import {
   parseTemplateArgs,
@@ -11,6 +13,8 @@ import {
   describeTemplateError,
   dryRunCommand,
   formatUpgradeReport,
+  modelDrivenWriteRefusal,
+  globalAccountFlagError,
   type TemplateUpgradeReport,
 } from '../src/commands/template.ts';
 
@@ -235,6 +239,37 @@ describe('describeTemplateError', () => {
   });
 });
 
+describe('modelDrivenWriteRefusal', () => {
+  test('refuses put, rollback and upgrade --apply', () => {
+    for (const args of [
+      ['put', 'store', '--env', 'dev', '--file', 'a.json'],
+      ['rollback', 'schema', '--env', 'dev', '--version', '2'],
+      ['upgrade', '--env', 'dev', '--apply'],
+    ]) {
+      expect(modelDrivenWriteRefusal(parseTemplateArgs(args))).toContain('A person must run it in a terminal');
+    }
+  });
+
+  test('allows reads and dry runs', () => {
+    for (const args of [
+      ['get', 'store', '--env', 'prod'],
+      ['versions', 'store', '--env', 'prod'],
+      ['upgrade', '--env', 'prod', '--merge-store'],
+    ]) {
+      expect(modelDrivenWriteRefusal(parseTemplateArgs(args))).toBeNull();
+    }
+  });
+});
+
+describe('globalAccountFlagError', () => {
+  test('words the refusal for each global account flag', () => {
+    expect(globalAccountFlagError('--account')).toBe('template takes no --account. Did you mean --accounts?');
+    expect(globalAccountFlagError('--account-name')).toContain('use --accounts');
+    expect(globalAccountFlagError('--profile')).toContain('not an api-key profile');
+    expect(globalAccountFlagError('--apikey')).toContain('template takes no --apikey');
+  });
+});
+
 describe('dryRunCommand', () => {
   test('repeats the selection without --apply', () => {
     const t = parseTemplateArgs(['upgrade', '--env', 'prod', '--accounts', 'acme,nordtrade', '--merge-store', '--apply']);
@@ -300,8 +335,16 @@ describe('formatUpgradeReport', () => {
 describe('geins template (direct CLI)', () => {
   const BIN = resolve(import.meta.dir, '../src/bin.ts');
 
+  // No session and an unreachable gateway, so a regression fails here instead of reaching an environment.
+  const home = mkdtempSync(join(tmpdir(), 'geins-template-test-'));
+  const isolated = { NO_COLOR: '1', HOME: home, USERPROFILE: home, GEINS_API_URL: 'http://127.0.0.1:9/v2' };
+
   async function run(...args: string[]) {
-    const proc = Bun.spawn(['bun', 'run', BIN, ...args], { stdout: 'pipe', stderr: 'pipe', env: { ...process.env, NO_COLOR: '1' } });
+    return runWith({}, ...args);
+  }
+
+  async function runWith(env: Record<string, string>, ...args: string[]) {
+    const proc = Bun.spawn(['bun', 'run', BIN, ...args], { stdout: 'pipe', stderr: 'pipe', env: { ...process.env, ...isolated, ...env } });
     const [stdout, stderr] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
     return { stdout, stderr, exitCode: await proc.exited };
   }
@@ -317,5 +360,36 @@ describe('geins template (direct CLI)', () => {
     const { stderr, exitCode } = await run('template', 'get', 'store');
     expect(stderr).toContain('--env is required');
     expect(exitCode).toBe(1);
+  });
+
+  test('a global account flag is refused before any request', async () => {
+    const { stderr, exitCode } = await run('template', 'upgrade', '--env', 'prod', '--account', 'acme', '--apply');
+    expect(stderr).toContain('template takes no --account. Did you mean --accounts?');
+    expect(exitCode).toBe(1);
+
+    const named = await run('template', 'upgrade', '--env', 'prod', '--account-name', 'acme');
+    expect(named.stderr).toContain('template takes no --account-name');
+    expect(named.exitCode).toBe(1);
+  });
+
+  test('a copilot-driven write is refused before any request', async () => {
+    const file = join(home, 'store.json');
+    writeFileSync(file, '{"a":1}');
+    const marker = { GEINS_MODEL_DRIVEN: '1' };
+    for (const args of [
+      ['template', 'put', 'store', '--env', 'dev', '--file', file],
+      ['template', 'rollback', 'schema', '--env', 'dev', '--version', '2'],
+      ['template', 'upgrade', '--env', 'dev', '--apply'],
+    ]) {
+      const { stderr, exitCode } = await runWith(marker, ...args);
+      expect(stderr).toContain('A person must run it in a terminal');
+      expect(exitCode).toBe(1);
+    }
+  });
+
+  test('a copilot-driven dry run is not refused', async () => {
+    const { stderr, exitCode } = await runWith({ GEINS_MODEL_DRIVEN: '1' }, 'template', 'upgrade', '--env', 'dev');
+    expect(stderr).toContain('Not logged in');
+    expect(exitCode).toBe(2);
   });
 });

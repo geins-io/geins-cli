@@ -611,7 +611,7 @@ export function App({ version = VERSION }: { version?: string }) {
                   <Text dimColor>{cmd}</Text>
                 </Box>,
               );
-              const result = await executeGeinsCommand(cmd);
+              const result = await executeGeinsCommand(cmd, 'model');
               if (controller.signal.aborted) throw new Error('cancelled');
               // Keep the command spinner up through the result save, then swap to the committed card —
               // no blank gap while addToolResult writes history.

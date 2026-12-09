@@ -329,7 +329,7 @@ export const ACCOUNT_HELP = [
 ].join('\n');
 
 export const TEMPLATE_HELP = [
-  'geins template — sales-portal template documents and account upgrades (v2 Account API, SuperAdmin)',
+  'geins template: sales-portal template documents and account upgrades (v2 Account API, SuperAdmin)',
   '',
   'Each account environment (dev, qa, demo, prod) has its own versions of each document. Every',
   'upload and rollback adds a version that can never be deleted, and it becomes the current one.',
@@ -358,6 +358,9 @@ export const TEMPLATE_HELP = [
   '',
   'Flags:',
   '  --template <name>       The provisioning template (default: sales-portal)',
+  '',
+  'The copilot may run get, versions and dry-run upgrades. put, rollback and upgrade --apply',
+  'refuse to run from the copilot: a person runs them in a terminal.',
   '',
   'The upgrade can run for minutes. If it is cut off, it may still have finished on the server:',
   'run the same command without --apply to see the current state.',
