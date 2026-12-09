@@ -52,7 +52,7 @@ scripts/
 
 | Plane | Base URL | Auth | Used by | Client |
 |---|---|---|---|---|
-| v2 gateway / orchestrator | `https://mgmtapi.geins.services/v2` | Bearer JWT + `x-account-key` | `workflow`, `account` | `api/client.ts` (`request()`) |
+| v2 gateway / orchestrator | `https://mgmtapi.geins.services/v2` | Bearer JWT + `x-account-key` (`template` sends none) | `workflow`, `account`, `template` | `api/client.ts` (`request()`) |
 | Live Management API (REST) | `https://mgmtapi.geins.io` | Basic auth + `X-ApiKey` | `product`, `order`, `campaign` | `api/live-client.ts` (`mgmtRequest()`) |
 | Merchant API (GraphQL) | (storefront) | `X-ApiKey` | `merchant` | `api/live-client.ts` (`merchantQuery()`) |
 
@@ -111,7 +111,7 @@ Override the manifest URL for staging with `GEINS_UPDATE_URL`.
 
 ## Command surface
 
-Groups: `whoami · account · product · order · campaign · merchant · workflow · apikey · output`.
+Groups: `whoami · account · template · product · order · campaign · merchant · workflow · apikey · output`.
 `product` is the largest: get/list/create/update/delete, items, variants, images, text,
 parameters, brands, categories, relations. Run `geins <group> help` for the authoritative list.
 
